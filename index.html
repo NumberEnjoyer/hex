@@ -107,7 +107,7 @@ function draw(){
 function ui(){
   const st=$('status');
   if(winner){st.textContent=NAME[winner]+' wins!';st.style.color=VAR[winner];}
-  else if(pending){st.textContent='Move placed. Send it to your friend.';st.style.color='';}
+  else if(pending){st.textContent='Move placed. Ready to send?';st.style.color='';}
   else{st.textContent=NAME[turn]+'\u2019s turn';st.style.color=VAR[turn];}
   $('send').disabled=!pending;
   $('send').textContent=winner?'Send result':'Send move';
