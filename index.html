@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hex</title>
+<style>
+:root{--bg:#eef0f3;--fg:#1b1f27;--cell:#dde1e8;--line:#a4abb8;--blue:#3d5af1;--green:#1e9e57;--btn:#1b1f27;--btnfg:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#14171c;--fg:#e8ebf0;--cell:#262b34;--line:#4a5260;--blue:#6f86ff;--green:#3ccf7f;--btn:#e8ebf0;--btnfg:#14171c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,-apple-system,sans-serif;display:flex;flex-direction:column;align-items:center;padding:16px}
+h1{margin:4px 0 0;font-size:28px;font-weight:800;letter-spacing:.04em}
+#status{font-size:19px;font-weight:700;margin:6px 0 8px;min-height:27px;text-align:center}
+canvas{width:100%;max-width:640px;height:auto;touch-action:manipulation}
+.row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:12px}
+button{font:inherit;font-weight:600;padding:10px 18px;border-radius:10px;border:2px solid var(--btn);background:transparent;color:var(--fg);cursor:pointer}
+button:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+button.primary{background:var(--btn);color:var(--btnfg)}
+button:disabled{opacity:.3;cursor:default}
+#note{font-size:14px;opacity:.75;margin-top:10px;text-align:center;min-height:20px}
+</style>
+</head>
+<body>
+<h1>Hex</h1>
+<div id="status"></div>
+<canvas id="c"></canvas>
+<div class="row">
+  <button id="send" class="primary">Send move</button>
+  <button id="undo">Undo</button>
+  <button id="swap">Swap</button>
+  <button id="new">New game</button>
+</div>
+<div id="note"></div>
+<script>
+const N=10,R=22,W=640,H=420,PAD=40,SW=Math.sqrt(3)*R,X0=PAD+SW/2,Y0=PAD+R;
+// Neighbor offsets; index k is the hex edge from vertex k to k+1
+const DIRS=[[0,1],[-1,1],[-1,0],[0,-1],[1,-1],[1,0]];
+const cv=document.getElementById('c'),ctx=cv.getContext('2d'),dpr=window.devicePixelRatio||1;
+cv.width=W*dpr;cv.height=H*dpr;
+let board,turn,last,pending,winner,path,loaded;
+const $=id=>document.getElementById(id);
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const ctr=(i,j)=>[X0+i*SW+j*SW/2,Y0+j*1.5*R];
+const NAME={b:'Blue',g:'Green'},VAR={b:'var(--blue)',g:'var(--green)'};
+
+// State <-> string: turn + last move (3 digits or ---) + 100 cells
+const enc=()=>turn+(last<0?'---':String(last).padStart(3,'0'))+board.join('');
+function dec(s){
+  if(!/^[bg](\d{3}|---)[bg.]{100}$/.test(s))return null;
+  return{turn:s[0],last:s.slice(1,4)==='---'?-1:+s.slice(1,4),board:s.slice(4).split('')};
+}
+
+function findWin(c){
+  const q=[],par={};
+  for(let a=0;a<N;a++){const k=c==='b'?a:a*N;if(board[k]===c){q.push(k);par[k]=-1;}}
+  for(let h=0;h<q.length;h++){
+    const k=q[h],i=k%N,j=(k-i)/N;
+    if(c==='b'?j===N-1:i===N-1){const p=[];for(let x=k;x>=0;x=par[x])p.push(x);return p;}
+    for(const[di,dj]of DIRS){
+      const ni=i+di,nj=j+dj;
+      if(ni<0||nj<0||ni>=N||nj>=N)continue;
+      const nk=nj*N+ni;
+      if(board[nk]===c&&!(nk in par)){par[nk]=k;q.push(nk);}
+    }
+  }
+  return null;
+}
+
+function load(s){
+  board=s.board.slice();turn=s.turn;last=s.last;pending=false;
+  loaded={board:s.board.slice(),turn:s.turn,last:s.last};
+  path=findWin('b')||findWin('g');
+  winner=path?board[path[0]]:null;
+}
+function reset(){load({board:Array(N*N).fill('.'),turn:'b',last:-1});}
+
+function hexPts(cx,cy){
+  return[0,1,2,3,4,5].map(k=>{const a=Math.PI/6+k*Math.PI/3;return[cx+R*Math.cos(a),cy+R*Math.sin(a)];});
+}
+function draw(){
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);
+  const col={b:css('--blue'),g:css('--green')},cell=css('--cell'),line=css('--line');
+  ctx.lineJoin='round';ctx.lineCap='round';
+  for(let k=0;k<N*N;k++){
+    const i=k%N,j=(k-i)/N,[cx,cy]=ctr(i,j),p=hexPts(cx,cy);
+    ctx.beginPath();p.forEach(([x,y],n)=>n?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.closePath();
+    ctx.fillStyle=board[k]==='.'?cell:col[board[k]];ctx.fill();
+    ctx.lineWidth=1.5;ctx.strokeStyle=line;ctx.stroke();
+  }
+  // Colored board edges: blue = top/bottom, green = left/right
+  ctx.lineWidth=6;
+  for(let k=0;k<N*N;k++){
+    const i=k%N,j=(k-i)/N,[cx,cy]=ctr(i,j),p=hexPts(cx,cy);
+    DIRS.forEach(([di,dj],d)=>{
+      const ni=i+di,nj=j+dj;
+      if(ni>=0&&nj>=0&&ni<N&&nj<N)return;
+      ctx.strokeStyle=(nj<0||nj>=N)?col.b:col.g;
+      ctx.beginPath();ctx.moveTo(...p[d]);ctx.lineTo(...p[(d+1)%6]);ctx.stroke();
+    });
+  }
+  if(path){ctx.strokeStyle='#fff';ctx.lineWidth=3;
+    path.forEach(k=>{const[cx,cy]=ctr(k%N,Math.floor(k/N));ctx.beginPath();ctx.arc(cx,cy,R*.5,0,7);ctx.stroke();});}
+  if(last>=0){const[cx,cy]=ctr(last%N,Math.floor(last/N));
+    ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(cx,cy,4,0,7);ctx.fill();}
+}
+
+function ui(){
+  const st=$('status');
+  if(winner){st.textContent=NAME[winner]+' wins!';st.style.color=VAR[winner];}
+  else if(pending){st.textContent='Move placed. Send it to your friend.';st.style.color='';}
+  else{st.textContent=NAME[turn]+'\u2019s turn';st.style.color=VAR[turn];}
+  $('send').disabled=!pending;
+  $('send').textContent=winner?'Send result':'Send move';
+  $('undo').disabled=!pending;
+  const stones=board.filter(x=>x!=='.').length;
+  $('swap').style.display=(!pending&&!winner&&turn==='g'&&stones===1)?'':'none';
+  $('note').textContent=pending?'':'Blue connects top to bottom. Green connects left to right.';
+}
+function sync(){
+  try{history.replaceState(null,'','#'+enc());}catch(e){}
+  draw();ui();
+}
+
+cv.addEventListener('click',e=>{
+  if(pending||winner)return;
+  const r=cv.getBoundingClientRect(),x=(e.clientX-r.left)*W/r.width,y=(e.clientY-r.top)*H/r.height;
+  let best=-1,bd=R*R;
+  for(let k=0;k<N*N;k++){
+    const[cx,cy]=ctr(k%N,Math.floor(k/N)),d=(x-cx)**2+(y-cy)**2;
+    if(d<bd){bd=d;best=k;}
+  }
+  if(best<0||board[best]!=='.')return;
+  board[best]=turn;last=best;
+  path=findWin(turn);winner=path?turn:null;
+  turn=turn==='b'?'g':'b';pending=true;sync();
+});
+
+$('undo').onclick=()=>{load(loaded);sync();};
+$('new').onclick=()=>{if(confirm('Start a new game?')){reset();sync();}};
+// Swap rule: the lone first stone is mirrored across the long diagonal and changes color
+$('swap').onclick=()=>{
+  const k=board.findIndex(x=>x!=='.'),i=k%N,j=(k-i)/N,nk=i*N+j;
+  board[k]='.';board[nk]='g';last=nk;turn='b';pending=true;path=null;winner=null;sync();
+};
+$('send').onclick=async()=>{
+  const url=location.href.split('#')[0]+'#'+enc();
+  if(navigator.share){
+    try{await navigator.share({title:'Hex',text:winner?'I won!':'Your move in Hex!',url});return;}
+    catch(e){if(e.name==='AbortError')return;}
+  }
+  try{await navigator.clipboard.writeText(url);$('note').textContent='Link copied. Paste it into Messages.';}
+  catch(e){prompt('Copy this link and send it:',url);}
+};
+window.addEventListener('hashchange',()=>{const s=dec(location.hash.slice(1));if(s){load(s);draw();ui();}});
+
+const init=dec(location.hash.slice(1));
+if(init)load(init);else reset();
+sync();
+</script>
+</body>
+</html>
